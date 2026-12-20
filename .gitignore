@@ -221,3 +221,20 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ==========================================
+# Photonic and semiconductor simulation
+# ==========================================
+
+# Generated simulation data
+results/data/*
+!results/data/.gitkeep
+
+# MPB, MEEP and DEVSIM solver outputs
+*.h5
+*.hdf5
+*.vtk
+*.vtu
+
+# DEVSIM virtual environment
+devsim-env/
