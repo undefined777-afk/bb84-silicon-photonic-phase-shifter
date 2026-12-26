@@ -4,6 +4,8 @@ from soref_bennett import plasma_dispersion
 # Load electrical simulation results
 data = np.load("electrical/carrier_data_2d.npz")
 
+voltages = data["voltages_V"]
+
 x_cm = data["x_cm"]
 y_cm = data["y_cm"]
 
@@ -26,7 +28,8 @@ np.savez_compressed(
     y_cm=y_cm,
     delta_n=delta_n,
     alpha_cm1=alpha,
-    delta_alpha_cm1=delta_alpha
+    delta_alpha_cm1=delta_alpha,
+    voltages_V=voltages,
 )
 
 # Validate the generated maps

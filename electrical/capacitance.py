@@ -1,19 +1,39 @@
 import numpy as np
 from scipy.interpolate import LinearNDInterpolator
 
+from config import (
+    q, um,
+    x_min, x_max,
+    x_rib_left, x_rib_right,
+    x_junction,
+    y_bottom, y_slab, y_top
+)
+
 # Load simulated carrier concentrations
 data = np.load("electrical/carrier_data_2d.npz")
 
-x = data["x_cm"].ravel() * 1e4
-y = data["y_cm"].ravel() * 1e4
+x = data["x_cm"].ravel() / um
+y = data["y_cm"].ravel() / um
 
 n = data["electron_sweep_cm3"]
 p = data["hole_sweep_cm3"]
 
-q = 1.602176634e-19
 
 # Reverse-bias magnitude
-voltage = np.linspace(0, 1, n.shape[0])
+# Read actual applied voltages
+applied_voltage = data["voltages_V"]
+
+# Convert to positive reverse-bias magnitude
+voltage = -applied_voltage
+
+if voltage.shape != (n.shape[0],):
+    raise ValueError("Voltage and carrier sweep dimensions differ")
+
+if not np.isclose(voltage[0], 0.0):
+    raise ValueError("Voltage sweep must begin at equilibrium")
+
+if not np.all(np.diff(voltage) > 0):
+    raise ValueError("Reverse-bias magnitude must increase")
 
 # Charge density change relative to equilibrium
 delta_rho = q * ((p - p[0]) - (n - n[0]))
@@ -24,9 +44,14 @@ rho_interp = LinearNDInterpolator(points, delta_rho.T)
 
 
 def integrate_charge(xmin, xmax, ymin, ymax):
+
+    # Handle empty integration regions
+    if xmax <= xmin or ymax <= ymin:
+        return np.zeros(n.shape[0])
+
     # Fine integration grid inside a silicon rectangle
-    nx = round((xmax - xmin) / 0.001)
-    ny = round((ymax - ymin) / 0.002)
+    nx = max(1, round((xmax - xmin) / 0.001))
+    ny = max(1, round((ymax - ymin) / 0.002))
 
     dx = (xmax - xmin) / nx
     dy = (ymax - ymin) / ny
@@ -43,20 +68,32 @@ def integrate_charge(xmin, xmax, ymin, ymax):
         raise ValueError("Invalid charge interpolation")
 
     # Convert integration area from um^2 to cm^2
-    dA = dx * dy * 1e-8
+    dA = dx * dy * um**2
 
     return np.sum(rho, axis=0) * dA
 
 
-# Integrate charge separately on both junction sides
+# Convert geometry to micrometres
+xl = x_min / um
+xr = x_max / um
+xrl = x_rib_left / um
+xrr = x_rib_right / um
+xj = x_junction / um
+
+yb = y_bottom / um
+ys = y_slab / um
+yt = y_top / um
+
+# Integrate charge on the P-side
 Q_left = (
-    integrate_charge(-1.5, 0, 0, 0.09)
-    + integrate_charge(-0.25, 0, 0.09, 0.22)
+    integrate_charge(xl, xj, yb, ys)
+    + integrate_charge(xrl, min(xj, xrr), ys, yt)
 )
 
+# Integrate charge on the N-side
 Q_right = (
-    integrate_charge(0, 1.5, 0, 0.09)
-    + integrate_charge(0, 0.25, 0.09, 0.22)
+    integrate_charge(xj, xr, yb, ys)
+    + integrate_charge(max(xj, xrl), xrr, ys, yt)
 )
 
 # Average the charge magnitudes without double counting

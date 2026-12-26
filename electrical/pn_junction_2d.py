@@ -2,8 +2,12 @@ import devsim
 import numpy as np
 from pathlib import Path
 
-from config import nm, NA, ND, x_junction, reverse_bias
-
+from config import (
+    nm, NA, ND, x_junction, reverse_bias,
+    q, k_B, epsilon_si, temperature,
+    ni, mu_n, mu_p, tau_n, tau_p, V_T,
+    num_bias_points
+)
 from devsim.python_packages.model_create import CreateSolution
 
 from devsim.python_packages.simple_physics import (
@@ -56,9 +60,32 @@ devsim.create_device(mesh=mesh, device=device)
 # Material properties and doping
 # --------------------------------------------------
 
-# Set silicon material parameters at 300 K
-SetSiliconParameters(device, region, 300)
+# Initialize DEVSIM silicon parameters
+SetSiliconParameters(device, region, temperature)
 
+# Apply our centralized physical parameters
+parameters = {
+    "Permittivity": epsilon_si,
+    "ElectronCharge": q,
+    "T": temperature,
+    "kT": k_B * temperature,
+    "V_t": V_T,
+    "n_i": ni,
+    "mu_n": mu_n,
+    "mu_p": mu_p,
+    "n1": ni,
+    "p1": ni,
+    "taun": tau_n,
+    "taup": tau_p,
+}
+
+for name, value in parameters.items():
+    devsim.set_parameter(
+        device=device,
+        region=region,
+        name=name,
+        value=value
+    )
 # Set doping parameters
 devsim.set_parameter(
     device=device, region=region,
@@ -136,16 +163,7 @@ devsim.solve(
 # Drift-diffusion
 # --------------------------------------------------
 
-# SRH carrier lifetime parameters (10 ns)
-devsim.set_parameter(
-    device=device, region=region,
-    name="taun", value=1e-8
-)
 
-devsim.set_parameter(
-    device=device, region=region,
-    name="taup", value=1e-8
-)
 
 # Create electron and hole solution variables
 CreateSolution(device, region, "Electrons")
@@ -220,7 +238,7 @@ print("Built-in potential (V):", np.ptp(potential_0))
 # --------------------------------------------------
 
 # Generate voltages from 0 V to -1 V
-voltages = np.linspace(0, reverse_bias, 11)
+voltages = np.linspace(0, reverse_bias, num_bias_points)
 
 # Initialize sweep results at equilibrium
 electron_sweep = [n0]

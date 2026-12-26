@@ -9,12 +9,24 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 
+import sys
+from pathlib import Path
+
+# Allow access to shared project configuration
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from electrical.config import (
+    wavelength, um, n_si, n_sio2,
+    rib_width, rib_height,
+    slab_width, slab_height
+)
+
 # Configurable simulation parameters for convergence testing
 resolution = int(os.environ.get("MPB_RESOLUTION", "128"))
 cell_width = float(os.environ.get("MPB_WIDTH", "4.0"))
 cell_height = float(os.environ.get("MPB_HEIGHT", "4.0"))
 
-wavelength_um = 1.55
+wavelength_um = wavelength / um
 
 os.makedirs("results/data", exist_ok=True)
 os.makedirs("results/figures", exist_ok=True)
@@ -24,22 +36,34 @@ cell_size = mp.Vector3(cell_width, cell_height, 0)
 geometry_lattice = mp.Lattice(size=cell_size)
 
 # Relative permittivities at 1550 nm
-eps_si = 3.48**2
-eps_sio2 = 1.44**2
+eps_si = n_si**2
+eps_sio2 = n_sio2**2
 
 # Rib geometry matching the electrical simulation
+# Convert shared geometry from cm to um
+rib_width_um = rib_width / um
+rib_height_um = rib_height / um
+slab_width_um = slab_width / um
+slab_height_um = slab_height / um
+
+etch_depth_um = rib_height_um - slab_height_um
+
 geometry = [
-    # Silicon slab: 3 um wide, 90 nm thick
+    # Silicon slab
     mp.Block(
-        center=mp.Vector3(0, 0.045, 0),
-        size=mp.Vector3(3.0, 0.09, mp.inf),
+        center=mp.Vector3(0, slab_height_um / 2, 0),
+        size=mp.Vector3(slab_width_um, slab_height_um, mp.inf),
         material=mp.Medium(epsilon=eps_si)
     ),
 
-    # Raised rib: 500 nm wide, 130 nm tall
+    # Raised silicon rib
     mp.Block(
-        center=mp.Vector3(0, 0.155, 0),
-        size=mp.Vector3(0.5, 0.13, mp.inf),
+        center=mp.Vector3(
+            0,
+            slab_height_um + etch_depth_um / 2,
+            0
+        ),
+        size=mp.Vector3(rib_width_um, etch_depth_um, mp.inf),
         material=mp.Medium(epsilon=eps_si)
     )
 ]

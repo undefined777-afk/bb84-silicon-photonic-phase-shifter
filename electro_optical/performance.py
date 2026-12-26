@@ -1,5 +1,12 @@
 import numpy as np
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from electrical.config import n_si, um
+
 # Load aligned material maps and optical mode
 material = np.load("electro_optical/aligned_maps.npz")
 optical = np.load("results/data/optical_mode_rib.npz")
@@ -11,12 +18,22 @@ E_squared = optical["E_squared"]
 epsilon = optical["epsilon"]
 
 n_group = float(optical["n_group"])
-n_si = 3.48
 
-wavelength_cm = float(optical["wavelength_um"]) * 1e-4
+
+wavelength_cm = float(optical["wavelength_um"]) * um
 
 # Voltage sweep from 0 to -1 V in 0.1 V increments
-voltage = np.linspace(0, -1, dn.shape[0])
+voltage = material["voltages_V"]
+
+# Validate voltage sweep
+if voltage.shape != (dn.shape[0],):
+    raise ValueError("Voltage and material map dimensions differ")
+
+if not np.isclose(voltage[0], 0.0):
+    raise ValueError("Voltage sweep must begin at equilibrium")
+
+if not np.all(np.diff(voltage) < 0):
+    raise ValueError("Expected increasing reverse bias")
 
 # Electromagnetic energy normalization
 denominator = np.sum(epsilon * E_squared)

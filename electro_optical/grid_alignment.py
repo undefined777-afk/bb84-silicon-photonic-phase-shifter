@@ -5,13 +5,26 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from electrical.config import (
+    um, x_min, x_max,
+    x_rib_left, x_rib_right,
+    y_bottom, y_slab, y_top
+)
+
 # Load electrical and optical simulation results
 electrical = np.load("electro_optical/material_maps.npz")
 optical = np.load("results/data/optical_mode_rib.npz")
 
+voltages = electrical["voltages_V"]
+
 # Convert electrical coordinates from cm to um
-x_e = electrical["x_cm"] * 1e4
-y_e = electrical["y_cm"] * 1e4
+x_e = electrical["x_cm"] / um
+y_e = electrical["y_cm"] / um
 
 # Load electrical material perturbations
 dn = electrical["delta_n"]
@@ -33,8 +46,21 @@ y = np.linspace(-height / 2, height / 2, ny, endpoint=False)
 X, Y = np.meshgrid(x, y, indexing="ij")
 
 # Identify silicon slab and raised rib
-slab = (np.abs(X) <= 1.5) & (Y >= 0) & (Y <= 0.09)
-rib = (np.abs(X) <= 0.25) & (Y >= 0.09) & (Y <= 0.22)
+# Silicon slab
+slab = (
+    (X >= x_min / um) &
+    (X <= x_max / um) &
+    (Y >= y_bottom / um) &
+    (Y <= y_slab / um)
+)
+
+# Raised silicon rib
+rib = (
+    (X >= x_rib_left / um) &
+    (X <= x_rib_right / um) &
+    (Y >= y_slab / um) &
+    (Y <= y_top / um)
+)
 
 silicon = slab | rib
 
@@ -67,6 +93,7 @@ np.savez_compressed(
     "electro_optical/aligned_maps.npz",
     x_um=x,
     y_um=y,
+    voltages_V=voltages,
     delta_n=dn_grid,
     alpha_cm1=alpha_grid,
     silicon_mask=silicon
