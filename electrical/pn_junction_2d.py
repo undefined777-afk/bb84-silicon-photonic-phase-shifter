@@ -1,146 +1,295 @@
 import devsim
 import numpy as np
+from pathlib import Path
 
-#conversions to cm
-nm = 1e-7
-um = 1e-4
+from config import nm, NA, ND, x_junction, reverse_bias
 
-# Geometry
-rib_width = 500 * nm
-rib_height = 220 * nm
-slab_height = 90 * nm
-slab_width = 3 * um
+from devsim.python_packages.model_create import CreateSolution
 
-# Doping
-NA = 1e18
-ND = 1e18
+from devsim.python_packages.simple_physics import (
+    SetSiliconParameters,
+    CreateSiliconPotentialOnly,
+    CreateSiliconPotentialOnlyContact,
+    CreateSiliconDriftDiffusion,
+    CreateSiliconDriftDiffusionAtContact,
+    GetContactBiasName,
+)
 
-# Bias
-reverse_bias = -1.0
-
-# Boundaries
-x_min = -slab_width / 2
-x_max = slab_width / 2
-
-x_rib_left = -rib_width / 2
-x_rib_right = rib_width / 2
-
-y_bottom = 0
-y_slab = slab_height
-y_top = rib_height
-
-x_junction = 0
-# Determine if the point is in the silicon region (in cm)
-def is_silicon(x, y):
-    in_slab = (x_min <= x <= x_max) and (y_bottom <= y <= y_slab)
-    in_rib = (x_rib_left <= x <= x_rib_right) and (y_slab <= y <= y_top)
-    return in_slab or in_rib
-
+# Simulation identifiers
 mesh = "pn_mesh_2d"
 device = "pn_device_2d"
 region = "silicon"
 
-devsim.create_2d_mesh(mesh=mesh)
-# Define the mesh lines for the 2D mesh
-# X-axis mesh configuration (position, spacing)
-x_mesh_lines = [
-    (x_min,       20 * nm),
-    (x_rib_left,   5 * nm),
-    (x_junction,   1 * nm),
-    (x_rib_right,  5 * nm),
-    (x_max,       20 * nm),
-]
+# Locate generated Gmsh mesh
+mesh_file = Path(__file__).parent / "pn_rib.msh"
 
-for position, spacing in x_mesh_lines:
-    devsim.add_2d_mesh_line(
+# Import Gmsh mesh
+devsim.create_gmsh_mesh(
+    mesh=mesh,
+    file=str(mesh_file)
+)
+
+# Define silicon region
+devsim.add_gmsh_region(
+    mesh=mesh,
+    gmsh_name="silicon",
+    region=region,
+    material="Silicon"
+)
+
+# Define electrical contacts
+for contact in ["anode", "cathode"]:
+    devsim.add_gmsh_contact(
         mesh=mesh,
-        dir="x",
-        pos=position,
-        ns=spacing,
-        ps=spacing,
+        gmsh_name=contact,
+        region=region,
+        name=contact,
+        material="Metal"
     )
 
-y_mesh_lines = [
-    (y_bottom,     5 * nm),
-    (y_slab,       5 * nm),
-    (y_top,        5 * nm),
-]
-
-for position, spacing in y_mesh_lines:
-    devsim.add_2d_mesh_line(
-        mesh=mesh,
-        dir="y",
-        pos=position,
-        ns=spacing,
-        ps=spacing,
-    )
-
-# Create the region for the slab
-devsim.add_2d_region(
-    mesh=mesh,
-    region=region,
-    material="Silicon",
-    xl=x_min,
-    xh=x_max,
-    yl=y_bottom,
-    yh=y_slab
-)
-# Create the region for the upper rib
-devsim.add_2d_region(
-    mesh=mesh,
-    region=region,
-    material="Silicon",
-    xl=x_rib_left,
-    xh=x_rib_right,
-    yl=y_slab,
-    yh=y_top
-)
-
-# Create the anode contact
-devsim.add_2d_contact(
-    mesh=mesh,
-    region=region,
-    name="anode",
-    material="Metal",
-    xl=x_min,
-    xh=x_min,
-    yl=y_bottom,
-    yh=y_slab
-)
-
-# Create the cathode contact
-devsim.add_2d_contact(
-    mesh=mesh,
-    region=region,
-    name="cathode",
-    material="Metal",
-    xl=x_max,
-    xh=x_max,
-    yl=y_bottom,
-    yh=y_slab
-)
-
-# Finalize the mesh
+# Finalize mesh and create device
 devsim.finalize_mesh(mesh=mesh)
-
-# Create the simulation device
 devsim.create_device(mesh=mesh, device=device)
 
-print("Regions:", devsim.get_region_list(device=device))
-print("Contacts:", devsim.get_contact_list(device=device))
 
-x = np.array(devsim.get_node_model_values(
+# --------------------------------------------------
+# Material properties and doping
+# --------------------------------------------------
+
+# Set silicon material parameters at 300 K
+SetSiliconParameters(device, region, 300)
+
+# Set doping parameters
+devsim.set_parameter(
+    device=device, region=region,
+    name="NA", value=NA
+)
+
+devsim.set_parameter(
+    device=device, region=region,
+    name="ND", value=ND
+)
+
+devsim.set_parameter(
+    device=device, region=region,
+    name="x_junction", value=x_junction
+)
+
+# P-type doping on the left
+devsim.node_model(
     device=device,
     region=region,
-    name="x"
-))
+    name="Acceptors",
+    equation="NA * step(x_junction - x)"
+)
 
-y = np.array(devsim.get_node_model_values(
+# N-type doping on the right
+devsim.node_model(
     device=device,
     region=region,
-    name="y"
-))
+    name="Donors",
+    equation="ND * step(x - x_junction)"
+)
 
-print("X range (nm):", x.min() / nm, x.max() / nm)
-print("Y range (nm):", y.min() / nm, y.max() / nm)
+# Calculate net doping concentration
+devsim.node_model(
+    device=device,
+    region=region,
+    name="NetDoping",
+    equation="Donors - Acceptors"
+)
+
+
+# --------------------------------------------------
+# Equilibrium electrostatics
+# --------------------------------------------------
+
+# Create electrostatic potential solution
+CreateSolution(device, region, "Potential")
+
+# Define Poisson equation
+CreateSiliconPotentialOnly(device, region)
+
+# Set equilibrium contact boundary conditions
+for contact in devsim.get_contact_list(device=device):
+
+    devsim.set_parameter(
+        device=device,
+        name=GetContactBiasName(contact),
+        value=0.0
+    )
+
+    CreateSiliconPotentialOnlyContact(
+        device, region, contact
+    )
+
+# Solve equilibrium electrostatics
+devsim.solve(
+    type="dc",
+    absolute_error=1.0,
+    relative_error=1e-12,
+    maximum_iterations=50
+)
+
+
+# --------------------------------------------------
+# Drift-diffusion
+# --------------------------------------------------
+
+# SRH carrier lifetime parameters (10 ns)
+devsim.set_parameter(
+    device=device, region=region,
+    name="taun", value=1e-8
+)
+
+devsim.set_parameter(
+    device=device, region=region,
+    name="taup", value=1e-8
+)
+
+# Create electron and hole solution variables
+CreateSolution(device, region, "Electrons")
+CreateSolution(device, region, "Holes")
+
+# Initialize electrons from equilibrium solution
+devsim.set_node_values(
+    device=device,
+    region=region,
+    name="Electrons",
+    init_from="IntrinsicElectrons"
+)
+
+# Initialize holes from equilibrium solution
+devsim.set_node_values(
+    device=device,
+    region=region,
+    name="Holes",
+    init_from="IntrinsicHoles"
+)
+
+# Define coupled semiconductor transport equations
+CreateSiliconDriftDiffusion(device, region)
+
+# Define carrier boundary conditions at contacts
+for contact in devsim.get_contact_list(device=device):
+
+    CreateSiliconDriftDiffusionAtContact(
+        device, region, contact
+    )
+
+# Solve coupled equations at equilibrium
+devsim.solve(
+    type="dc",
+    absolute_error=1e10,
+    relative_error=1e-10,
+    maximum_iterations=50
+)
+
+
+# --------------------------------------------------
+# Extract equilibrium results
+# --------------------------------------------------
+
+# Retrieve node model values as a NumPy array
+def get_nodes(model):
+    return np.array(devsim.get_node_model_values(
+        device=device,
+        region=region,
+        name=model
+    ))
+
+# Extract coordinates and doping
+x = get_nodes("x")
+y = get_nodes("y")
+net_doping = get_nodes("NetDoping")
+
+# Store equilibrium carrier concentrations and potential
+n0 = get_nodes("Electrons")
+p0 = get_nodes("Holes")
+potential_0 = get_nodes("Potential")
+
+print("\n--- Equilibrium Results ---")
 print("Silicon nodes:", len(x))
+print("Minimum doping (cm^-3):", net_doping.min())
+print("Maximum doping (cm^-3):", net_doping.max())
+print("Built-in potential (V):", np.ptp(potential_0))
+
+
+# --------------------------------------------------
+# Reverse-bias sweep
+# --------------------------------------------------
+
+# Generate voltages from 0 V to -1 V
+voltages = np.linspace(0, reverse_bias, 11)
+
+# Initialize sweep results at equilibrium
+electron_sweep = [n0]
+hole_sweep = [p0]
+potential_sweep = [potential_0]
+
+# Increase reverse bias gradually
+for voltage in voltages[1:]:
+
+    # Apply voltage to anode
+    devsim.set_parameter(
+        device=device,
+        name=GetContactBiasName("anode"),
+        value=float(voltage)
+    )
+
+    # Solve coupled equations at current bias
+    devsim.solve(
+        type="dc",
+        absolute_error=1e10,
+        relative_error=1e-10,
+        maximum_iterations=50
+    )
+
+    # Store results at current bias
+    electron_sweep.append(get_nodes("Electrons"))
+    hole_sweep.append(get_nodes("Holes"))
+    potential_sweep.append(get_nodes("Potential"))
+
+    print(f"Converged at {voltage:.2f} V")
+
+# Extract final reverse-bias results
+n_bias = electron_sweep[-1]
+p_bias = hole_sweep[-1]
+potential_bias = potential_sweep[-1]
+
+# Calculate changes relative to equilibrium
+delta_n = n_bias - n0
+delta_p = p_bias - p0
+
+
+# --------------------------------------------------
+# Export electrical simulation results
+# --------------------------------------------------
+
+output = Path(__file__).parent / "carrier_data_2d.npz"
+
+np.savez_compressed(
+    output,
+    x_cm=x,
+    y_cm=y,
+    bias_V=reverse_bias,
+    voltages_V=voltages,
+    net_doping_cm3=net_doping,
+    n0_cm3=n0,
+    p0_cm3=p0,
+    n_bias_cm3=n_bias,
+    p_bias_cm3=p_bias,
+    delta_n_cm3=delta_n,
+    delta_p_cm3=delta_p,
+    potential_0_V=potential_0,
+    potential_bias_V=potential_bias,
+    electron_sweep_cm3=np.array(electron_sweep),
+    hole_sweep_cm3=np.array(hole_sweep),
+    potential_sweep_V=np.array(potential_sweep)
+)
+
+# Display final results
+print("\n--- Reverse Bias Results ---")
+print("Applied voltage (V):", reverse_bias)
+print("Potential range (V):", np.ptp(potential_bias))
+print("Carrier data saved to:", output)
